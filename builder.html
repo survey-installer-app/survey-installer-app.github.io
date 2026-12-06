@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تجهيز استبيان عميل — إنشاء رابط التثبيت</title>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<style>
+body{font-family:system-ui,Tahoma,Arial;background:#f4f6fb;margin:0;color:#16233a}
+header{background:#16324f;color:#fff;padding:18px}main{max-width:980px;margin:auto;padding:16px}
+.card{background:#fff;border-radius:14px;padding:16px;margin:14px 0;box-shadow:0 2px 10px #0001}
+label{display:block;margin:10px 0 4px;font-weight:600}
+input,select,textarea{width:100%;padding:10px;border:1px solid #ccd;border-radius:8px;box-sizing:border-box}
+button{background:#0b7a75;color:#fff;border:0;padding:11px 18px;border-radius:9px;cursor:pointer;margin:6px 4px;font-weight:700}
+.alt{background:#16324f}.danger{background:#b3261e}.q{border:1px solid #dde;border-radius:10px;padding:12px;margin:10px 0}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:700px){.row{grid-template-columns:1fr}}
+.small{color:#667;font-size:13px}.ok{color:#0b7a75;font-weight:700}
+</style></head><body>
+<header><h1>تجهيز استبيان عميل</h1><p>أدخل بيانات العميل والأسئلة، ثم أنشئ رابط تثبيت واحداً ترسله للعميل.</p></header>
+<main>
+<section class="card"><h2>1) بيانات العميل والهوية</h2><div class="row">
+<div><label>نوع الجهة</label><select id="orgType"><option>مدرسة</option><option>مركز تدريب</option><option>محل</option><option>شركة</option><option>جمعية</option><option>جهة أخرى</option></select></div>
+<div><label>اسم الجهة</label><input id="orgName" placeholder="مثال: مركز النور للتدريب"></div>
+<div><label>عنوان الاستبيان</label><input id="title" placeholder="مثال: استبيان رضا المتدربين"></div>
+<div><label>بريد العميل لاستلام الروابط والتقارير</label><input id="clientEmail" type="email" placeholder="client@example.com"></div>
+<div><label>لون الهوية</label><input id="color" type="color" value="#0b7a75"></div>
+</div><label>وصف الاستبيان</label><textarea id="desc">رأيك يساعدنا على تحسين خدماتنا.</textarea></section>
+
+<section class="card"><h2>2) الأسئلة</h2>
+<p class="small">أدخلها يدوياً، أو استورد ملف Excel/CSV فيه أعمدة: السؤال | النوع | الخيارات مفصولة بـ |</p>
+<button class="alt" onclick="downloadTemplate()">تنزيل قالب الأسئلة Excel</button>
+<label>استيراد أسئلة من Excel أو CSV</label>
+<input id="importFile" type="file" accept=".xlsx,.xls,.csv" onchange="importQuestions(event)">
+<p id="importStatus" class="small"></p>
+<div id="questions"></div>
+<button onclick="addQuestion()">+ إضافة سؤال</button></section>
+
+<section class="card"><h2>3) رابط التثبيت للعميل</h2>
+<button onclick="generateLink()">إنشاء رابط التثبيت</button>
+<button class="alt" onclick="copyLink()">نسخ الرابط</button>
+<label>الرابط الذي ترسله للعميل</label><input id="installerLink" readonly>
+<p class="small">العميل يضغط الرابط، يسجل دخوله بحساب Google ويوافق، فيُنشأ النظام داخل حسابه وتصل الروابط والتقارير إلى بريده.</p>
+<p id="status" class="ok"></p></section>
+</main>
+<script>
+let questions=[
+ {text:"الاسم الكامل",type:"text",options:""},
+ {text:"رقم الهاتف",type:"phone",options:""},
+ {text:"ما تقييمك العام؟",type:"rating",options:""},
+ {text:"هل تنصح بنا الآخرين؟",type:"yesno",options:""},
+ {text:"ملاحظات إضافية",type:"textarea",options:""}
+];
+const TYPE_LABELS={text:"نص قصير",textarea:"نص طويل",choice:"اختيار واحد",multi:"اختيار متعدد",rating:"تقييم 1–5",yesno:"نعم/لا",phone:"رقم هاتف"};
+function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+function renderQuestions(){
+ document.getElementById("questions").innerHTML=questions.map((q,i)=>`
+ <div class="q"><b>سؤال ${i+1}</b>
+ <label>نص السؤال</label><input value="${esc(q.text)}" oninput="questions[${i}].text=this.value">
+ <label>النوع</label><select onchange="questions[${i}].type=this.value">
+ ${Object.keys(TYPE_LABELS).map(t=>`<option value="${t}" ${q.type===t?"selected":""}>${TYPE_LABELS[t]}</option>`).join("")}
+ </select>
+ <label>الخيارات لأسئلة الاختيار (افصل بينها بـ |)</label>
+ <input value="${esc(q.options)}" oninput="questions[${i}].options=this.value" placeholder="ممتاز|جيد|ضعيف">
+ <button class="danger" onclick="questions.splice(${i},1);renderQuestions()">حذف السؤال</button></div>`).join("");
+}
+function addQuestion(){questions.push({text:"",type:"text",options:""});renderQuestions();}
+function normalizeType(v){
+ const s=String(v||"").trim().toLowerCase();
+ const map={"text":"text","نص":"text","نص قصير":"text","textarea":"textarea","نص طويل":"textarea",
+ "choice":"choice","اختيار واحد":"choice","multi":"multi","اختيار متعدد":"multi",
+ "rating":"rating","تقييم":"rating","تقييم 1-5":"rating","تقييم 1–5":"rating",
+ "yesno":"yesno","نعم/لا":"yesno","phone":"phone","هاتف":"phone","رقم هاتف":"phone"};
+ return map[s]||"text";
+}
+function rowsToQuestions(rows){
+ // rows: array of arrays; first row may be header
+ let start=0;
+ if(rows.length && /سؤال|question/i.test(String(rows[0][0]||""))) start=1;
+ return rows.slice(start).filter(r=>String(r[0]||"").trim()).map(r=>({
+   text:String(r[0]).trim(), type:normalizeType(r[1]), options:String(r[2]||"").trim()
+ }));
+}
+function parseCsvText(text){
+ const rows=[];let row=[],cell="",quoted=false;
+ for(let i=0;i<text.length;i++){const c=text[i],n=text[i+1];
+  if(quoted){ if(c==='"'&&n==='"'){cell+='"';i++;} else if(c==='"'){quoted=false;} else cell+=c; }
+  else if(c==='"'){quoted=true;}
+  else if(c===","){row.push(cell);cell="";}
+  else if(c==="\n"){row.push(cell);rows.push(row);row=[];cell="";}
+  else if(c!=="\r"){cell+=c;}
+ }
+ if(cell!==""||row.length){row.push(cell);rows.push(row);}
+ return rows;
+}
+async function importQuestions(ev){
+ const file=ev.target.files[0]; if(!file)return;
+ const st=document.getElementById("importStatus");
+ try{
+  let rows;
+  if(/\.csv$/i.test(file.name)){ rows=parseCsvText(await file.text()); }
+  else{
+   if(typeof XLSX==="undefined") throw new Error("لم تُحمّل مكتبة Excel، تحقق من الإنترنت");
+   const wb=XLSX.read(await file.arrayBuffer(),{type:"array"});
+   rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,defval:""});
+  }
+  const imported=rowsToQuestions(rows);
+  if(!imported.length) throw new Error("لم أجد أسئلة في الملف");
+  questions=imported; renderQuestions();
+  st.textContent="تم استيراد "+imported.length+" سؤالاً بنجاح.";
+ }catch(e){ st.textContent="خطأ في الاستيراد: "+e.message; }
+}
+function downloadTemplate(){
+ const rows=[["السؤال","النوع","الخيارات مفصولة بـ |"],
+ ["الاسم الكامل","نص قصير",""],["رقم الهاتف","رقم هاتف",""],
+ ["ما تقييمك العام؟","تقييم",""],["هل تنصح بنا؟","نعم/لا",""],
+ ["البرنامج المطلوب","اختيار واحد","دورة حاسوب|دورة لغة|دورة مهنية"],
+ ["ملاحظات","نص طويل",""]];
+ if(typeof XLSX!=="undefined"){
+  const ws=XLSX.utils.aoa_to_sheet(rows),wb=XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb,ws,"الأسئلة");XLSX.writeFile(wb,"قالب-أسئلة-الاستبيان.xlsx");
+ }else{
+  const csv="\ufeff"+rows.map(r=>r.map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")).join("\n");
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));
+  a.download="قالب-أسئلة-الاستبيان.csv";a.click();
+ }
+}
+function encodeConfig(cfg){
+ const bytes=new TextEncoder().encode(JSON.stringify(cfg));
+ let bin="";bytes.forEach(b=>bin+=String.fromCharCode(b));
+ return btoa(bin).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+}
+function collectConfig(){
+ return {v:1,orgType:orgType.value,orgName:orgName.value.trim(),title:title.value.trim(),
+ clientEmail:clientEmail.value.trim(),color:color.value,desc:desc.value.trim(),
+ questions:questions.filter(q=>q.text.trim())};
+}
+function generateLink(){
+ const cfg=collectConfig(),st=document.getElementById("status");
+ if(!cfg.orgName||!cfg.title){st.textContent="أدخل اسم الجهة وعنوان الاستبيان أولاً.";return;}
+ if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(cfg.clientEmail)){st.textContent="أدخل بريد عميل صحيحاً.";return;}
+ if(!cfg.questions.length){st.textContent="أضف سؤالاً واحداً على الأقل.";return;}
+ const base=location.href.split("#")[0].replace(/builder\.html.*$/,"installer.html");
+ document.getElementById("installerLink").value=base+"#config="+encodeConfig(cfg);
+ st.textContent="تم إنشاء رابط التثبيت. انسخه وأرسله للعميل.";
+}
+async function copyLink(){
+ const input=document.getElementById("installerLink");
+ if(!input.value)generateLink();
+ input.select();
+ try{await navigator.clipboard.writeText(input.value);}catch(e){document.execCommand("copy");}
+ document.getElementById("status").textContent="تم نسخ الرابط.";
+}
+renderQuestions();
+</script></body></html>
