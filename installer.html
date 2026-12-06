@@ -116,8 +116,8 @@ async function api(url,method,body){
  return data;
 }
 
-function codeGsSource(cfg,spreadsheetId){
- const embedded=JSON.stringify({cfg:cfg,spreadsheetId:spreadsheetId});
+function codeGsSource(cfg,spreadsheetId,tok){
+ const embedded=JSON.stringify({cfg:cfg,spreadsheetId:spreadsheetId,tok:tok});
  return [
 "const EMBEDDED = "+embedded+";",
 "const CFG = EMBEDDED.cfg;",
@@ -125,7 +125,9 @@ function codeGsSource(cfg,spreadsheetId){
 " .addItem('تفعيل / إعادة إنشاء النموذج','installSystem')",
 " .addItem('إرسال ملخص Excel إلى بريدي','sendExcelSummary').addToUi();}",
 "function doGet(e){",
-" if(e&&e.parameter&&e.parameter.action==='excel'){sendExcelSummary();",
+" if(!e||!e.parameter||!EMBEDDED.tok||e.parameter.token!==EMBEDDED.tok){",
+"  return HtmlService.createHtmlOutput('<div dir=rtl style=\"font-family:Arial\"><h2>الرابط غير صالح</h2><p>استخدم الرابط الكامل الذي وصلك.</p></div>');}",
+" if(e.parameter.action==='excel'){sendExcelSummary();",
 "  return HtmlService.createHtmlOutput('<div dir=rtl style=\"font-family:Arial\"><h2>تم إرسال ملخص Excel إلى بريدك</h2></div>');}",
 " const r=installSystem();",
 " return HtmlService.createHtmlOutput('<div dir=rtl style=\"font-family:Arial;max-width:640px;margin:40px auto\">'",
@@ -153,8 +155,10 @@ function codeGsSource(cfg,spreadsheetId){
 " props.setProperty('FORM_URL',formUrl);props.setProperty('ADMIN_URL',adminUrl);",
 " const links=ss.getSheetByName('الروابط')||ss.insertSheet('الروابط');",
 " links.clear();links.getRange(1,1,4,2).setValues([['الرابط','العنوان'],['رابط تعبئة الاستبيان',formUrl],['رابط تعديل النموذج',form.getEditUrl()],['رابط الإدارة والردود',adminUrl]]);",
+" const excelUrl=ScriptApp.getService().getUrl()+'?action=excel&token='+EMBEDDED.tok;",
+" links.getRange(5,1,1,2).setValues([['رابط ملخص Excel',excelUrl]]);",
 " MailApp.sendEmail(CFG.clientEmail,'روابط نظام الاستبيان — '+CFG.title,",
-"  'تم تفعيل نظام الاستبيان داخل حسابك.\\n\\nرابط تعبئة الاستبيان:\\n'+formUrl+'\\n\\nرابط الإدارة والردود:\\n'+adminUrl);",
+"  'تم تفعيل نظام الاستبيان داخل حسابك.\\n\\nرابط تعبئة الاستبيان:\\n'+formUrl+'\\n\\nرابط الإدارة والردود:\\n'+adminUrl+'\\n\\nرابط إرسال ملخص Excel إلى بريدك (سري، لا تشاركه):\\n'+excelUrl);",
 " return{formUrl:formUrl,adminUrl:adminUrl};}",
 "function onFormSubmit(e){",
 " const vals=e.values||[];",
@@ -214,13 +218,15 @@ async function runInstall(){
   {range:"الإعدادات!A1",values:[["الإعداد","القيمة"],["اسم الجهة",CFG.orgName],
    ["نوع الجهة",CFG.orgType],["عنوان الاستبيان",CFG.title],
    ["بريد التقارير",CFG.clientEmail],["لون الهوية",CFG.color]]});
+ const tokBytes=new Uint8Array(24);crypto.getRandomValues(tokBytes);
+ const tok=Array.from(tokBytes).map(b=>b.toString(16).padStart(2,"0")).join("");
  log("جارٍ إنشاء مشروع Apps Script داخل حسابك…");
  const project=await api("https://script.googleapis.com/v1/projects","POST",{
   title:"نظام استبيان — "+CFG.orgName,parentId:spreadsheetId});
  const scriptId=project.scriptId;
  log("تم إنشاء المشروع. جارٍ رفع الكود…");
  await api("https://script.googleapis.com/v1/projects/"+scriptId+"/content","PUT",{files:[
-  {name:"Code",type:"SERVER_JS",source:codeGsSource(CFG,spreadsheetId)},
+  {name:"Code",type:"SERVER_JS",source:codeGsSource(CFG,spreadsheetId,tok)},
   {name:"appsscript",type:"JSON",source:manifestSource()}
  ]});
  log("جارٍ إنشاء نسخة ونشر تطبيق الويب…");
@@ -235,7 +241,7 @@ async function runInstall(){
  log("اكتمل الإنشاء. اضغط زر التفعيل ووافق مرة أخيرة.");
  document.getElementById("activation").innerHTML=
   '<p class="ok">بقيت خطوة واحدة: اضغط الزر التالي ووافق على الصلاحيات، وسيُنشأ النموذج وتصلك الروابط بالبريد.</p>'+
-  '<a class="btn" href="'+webUrl+'" target="_blank" rel="noopener">تفعيل النظام الآن</a>'+
+  '<a class="btn" href="'+webUrl+'?token='+tok+'" target="_blank" rel="noopener">تفعيل النظام الآن</a>'+
   '<p class="small">رابط الإدارة (ملف الردود): <a href="https://docs.google.com/spreadsheets/d/'+
   spreadsheetId+'" target="_blank" rel="noopener">فتح ملف الردود</a></p>';
  localStorage.setItem(doneKey,spreadsheetId);
