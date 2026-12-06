@@ -181,6 +181,7 @@ function manifestSource(){
    "https://www.googleapis.com/auth/forms",
    "https://www.googleapis.com/auth/script.send_mail",
    "https://www.googleapis.com/auth/script.external_request",
+   "https://www.googleapis.com/auth/script.scriptapp",
    "https://www.googleapis.com/auth/userinfo.email"
   ]},null,2);
 }
@@ -203,7 +204,6 @@ async function runInstall(){
   sheets:[{properties:{title:"الإعدادات"}},{properties:{title:"الأسئلة"}},{properties:{title:"الروابط"}}]
  });
  const spreadsheetId=sheet.spreadsheetId;
- localStorage.setItem(doneKey,spreadsheetId);
  log("تم إنشاء ملف الردود: "+spreadsheetId);
  const qRows=[["السؤال","النوع","الخيارات"]].concat(CFG.questions.map(q=>[q.text,q.type,q.options||""]));
  await api("https://sheets.googleapis.com/v4/spreadsheets/"+spreadsheetId+
@@ -238,6 +238,7 @@ async function runInstall(){
   '<a class="btn" href="'+webUrl+'" target="_blank" rel="noopener">تفعيل النظام الآن</a>'+
   '<p class="small">رابط الإدارة (ملف الردود): <a href="https://docs.google.com/spreadsheets/d/'+
   spreadsheetId+'" target="_blank" rel="noopener">فتح ملف الردود</a></p>';
+ localStorage.setItem(doneKey,spreadsheetId);
  btn.disabled=false;
 }
 loadConfig();
