@@ -1,0 +1,244 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>تثبيت نظام الاستبيان</title>
+<script src="config.js"></script>
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+body{font-family:system-ui,Tahoma,Arial;background:#f4f6fb;margin:0;color:#16233a}
+header{background:#16324f;color:#fff;padding:18px}main{max-width:820px;margin:auto;padding:16px}
+.card{background:#fff;border-radius:14px;padding:16px;margin:14px 0;box-shadow:0 2px 10px #0001}
+button{background:#0b7a75;color:#fff;border:0;padding:12px 20px;border-radius:9px;cursor:pointer;margin:6px 4px;font-weight:700;font-size:16px}
+button:disabled{opacity:.5}.alt{background:#16324f}
+.brand{height:10px;border-radius:6px}.small{color:#667;font-size:13px}
+#log{white-space:pre-wrap;background:#0f1c2c;color:#d7f0ec;border-radius:10px;padding:12px;min-height:60px}
+a.btn{display:inline-block;background:#0b7a75;color:#fff;padding:12px 20px;border-radius:9px;text-decoration:none;font-weight:700;margin:6px 4px}
+.err{color:#b3261e;font-weight:700}.ok{color:#0b7a75;font-weight:700}
+ol li{margin:8px 0}
+</style></head><body>
+<header><h1>تثبيت نظام الاستبيان في حسابك</h1>
+<p>اضغط الزر، سجل دخولك بحساب Google ووافق على الصلاحيات، وسيُنشأ النظام داخل حسابك.</p></header>
+<main>
+<section class="card"><div class="brand" id="brand"></div>
+<h2 id="summaryTitle">جارٍ قراءة بيانات الاستبيان…</h2>
+<div id="summary"></div></section>
+
+<section class="card"><h2>خطوات التثبيت</h2>
+<ol>
+<li>اضغط «ربط حساب Google وبدء التثبيت».</li>
+<li>اختر حساب Google الخاص بك ووافق على الصلاحيات.</li>
+<li>انتظر حتى يظهر زر «تفعيل النظام» ثم اضغطه ووافق مرة أخيرة.</li>
+<li>سيصلك بريد فيه رابط الإدارة ورابط تعبئة الاستبيان.</li>
+</ol>
+<button id="startBtn" onclick="startInstall()">ربط حساب Google وبدء التثبيت</button>
+<p id="enableHelp" class="err" style="display:none">
+يبدو أن Apps Script API غير مفعّلة في حسابك. افتح
+<a href="https://script.google.com/home/usersettings" target="_blank" rel="noopener">إعدادات Apps Script</a>
+وفعّل خيار «Google Apps Script API»، ثم اضغط زر إعادة المحاولة.
+<br><button class="alt" onclick="startInstall()">إعادة المحاولة بعد التفعيل</button></p>
+<div id="activation"></div>
+<p class="small">لا نطلب كلمة مرورك أبداً. تسجيل الدخول والموافقة يتمّان في صفحة Google الرسمية.</p></section>
+
+<section class="card"><h2>سجل التثبيت</h2><div id="log">بانتظار البدء…</div></section>
+</main>
+<script>
+const SCOPES=[
+ "https://www.googleapis.com/auth/spreadsheets",
+ "https://www.googleapis.com/auth/script.projects",
+ "https://www.googleapis.com/auth/script.deployments"
+].join(" ");
+let CFG=null, accessToken=null, tokenClient=null;
+
+function decodeConfig(str){
+ str=str.replace(/-/g,"+").replace(/_/g,"/");
+ while(str.length%4)str+="=";
+ const bin=atob(str),bytes=new Uint8Array(bin.length);
+ for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+ return JSON.parse(new TextDecoder().decode(bytes));
+}
+function log(msg){const el=document.getElementById("log");
+ el.textContent=(el.textContent==="بانتظار البدء…"?"":el.textContent+"\n")+msg;}
+function esc(s){return String(s||"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+
+function loadConfig(){
+ try{
+  const m=location.hash.match(/config=([^&]+)/);
+  if(!m)throw new Error("رابط التثبيت ناقص: لا توجد بيانات استبيان");
+  CFG=decodeConfig(decodeURIComponent(m[1]));
+  document.getElementById("brand").style.background=CFG.color||"#0b7a75";
+  document.getElementById("summaryTitle").textContent=CFG.orgName+" — "+CFG.title;
+  document.getElementById("summary").innerHTML=
+   "<p><b>نوع الجهة:</b> "+esc(CFG.orgType)+"</p>"+
+   "<p><b>بريد استلام الروابط والتقارير:</b> "+esc(CFG.clientEmail)+"</p>"+
+   "<p><b>عدد الأسئلة:</b> "+CFG.questions.length+"</p>"+
+   "<ol>"+CFG.questions.map(q=>"<li>"+esc(q.text)+"</li>").join("")+"</ol>";
+ }catch(e){
+  document.getElementById("summaryTitle").textContent="رابط غير صالح";
+  document.getElementById("summary").innerHTML='<p class="err">'+esc(e.message)+"</p>";
+  document.getElementById("startBtn").disabled=true;
+ }
+}
+
+function startInstall(){
+ if(!CFG)return;
+ if(typeof GOOGLE_OAUTH_CLIENT_ID==="undefined"||GOOGLE_OAUTH_CLIENT_ID.indexOf("PASTE_")===0){
+  log("خطأ إعداد: لم يُدخل محمد OAuth Client ID في config.js بعد.");return;
+ }
+ if(typeof google==="undefined"||!google.accounts){
+  log("مكتبة Google لم تُحمّل بعد، انتظر ثواني وحاول مجدداً.");return;
+ }
+ document.getElementById("enableHelp").style.display="none";
+ tokenClient=google.accounts.oauth2.initTokenClient({
+  client_id:GOOGLE_OAUTH_CLIENT_ID, scope:SCOPES, prompt:"consent",
+  callback:async(resp)=>{
+   if(resp.error){log("لم تكتمل الموافقة: "+resp.error);return;}
+   accessToken=resp.access_token;
+   try{await runInstall();}
+   catch(e){
+    log("توقف التثبيت: "+e.message);
+    if(/Apps Script API|has not been used|disabled|403/i.test(e.message))
+      document.getElementById("enableHelp").style.display="block";
+   }
+  }
+ });
+ tokenClient.requestAccessToken();
+}
+
+async function api(url,method,body){
+ const r=await fetch(url,{method:method,headers:{
+   "Authorization":"Bearer "+accessToken,"Content-Type":"application/json"},
+   body:body?JSON.stringify(body):undefined});
+ const data=await r.json().catch(()=>({}));
+ if(!r.ok){
+  const msg=(data.error&&data.error.message)||("HTTP "+r.status);
+  throw new Error(msg+" ("+r.status+")");
+ }
+ return data;
+}
+
+function codeGsSource(cfg,spreadsheetId){
+ const embedded=JSON.stringify({cfg:cfg,spreadsheetId:spreadsheetId});
+ return [
+"const EMBEDDED = "+embedded+";",
+"const CFG = EMBEDDED.cfg;",
+"function onOpen(){SpreadsheetApp.getUi().createMenu('نظام الاستبيانات')",
+" .addItem('تفعيل / إعادة إنشاء النموذج','installSystem')",
+" .addItem('إرسال ملخص Excel إلى بريدي','sendExcelSummary').addToUi();}",
+"function doGet(e){",
+" if(e&&e.parameter&&e.parameter.action==='excel'){sendExcelSummary();",
+"  return HtmlService.createHtmlOutput('<div dir=rtl style=\"font-family:Arial\"><h2>تم إرسال ملخص Excel إلى بريدك</h2></div>');}",
+" const r=installSystem();",
+" return HtmlService.createHtmlOutput('<div dir=rtl style=\"font-family:Arial;max-width:640px;margin:40px auto\">'",
+"  +'<h2>تم تفعيل نظام الاستبيان بنجاح</h2>'",
+"  +'<p>رابط تعبئة الاستبيان:</p><p><a href=\"'+r.formUrl+'\">'+r.formUrl+'</a></p>'",
+"  +'<p>رابط الإدارة والردود:</p><p><a href=\"'+r.adminUrl+'\">'+r.adminUrl+'</a></p>'",
+"  +'<p>أرسلنا الرابطين أيضاً إلى: '+CFG.clientEmail+'</p></div>');}",
+"function installSystem(){",
+" const props=PropertiesService.getScriptProperties();",
+" if(props.getProperty('FORM_URL'))return{formUrl:props.getProperty('FORM_URL'),adminUrl:props.getProperty('ADMIN_URL')};",
+" const ss=SpreadsheetApp.openById(EMBEDDED.spreadsheetId);",
+" const form=FormApp.create(CFG.orgName+' — '+CFG.title);",
+" form.setDescription(CFG.desc||'').setCollectEmail(false);",
+" CFG.questions.forEach(function(q){const opts=String(q.options||'').split('|').map(function(x){return x.trim()}).filter(Boolean);",
+"  if(q.type==='textarea')form.addParagraphTextItem().setTitle(q.text).setRequired(true);",
+"  else if(q.type==='rating')form.addScaleItem().setTitle(q.text).setBounds(1,5).setLabels('ضعيف','ممتاز').setRequired(true);",
+"  else if(q.type==='yesno')form.addMultipleChoiceItem().setTitle(q.text).setChoiceValues(['نعم','لا']).setRequired(true);",
+"  else if(q.type==='choice')form.addMultipleChoiceItem().setTitle(q.text).setChoiceValues(opts.length?opts:['خيار 1','خيار 2']).setRequired(true);",
+"  else if(q.type==='multi')form.addCheckboxItem().setTitle(q.text).setChoiceValues(opts.length?opts:['خيار 1','خيار 2']);",
+"  else form.addTextItem().setTitle(q.text).setRequired(true);});",
+" form.setDestination(FormApp.DestinationType.SPREADSHEET,ss.getId());",
+" ScriptApp.getProjectTriggers().filter(function(t){return t.getHandlerFunction()==='onFormSubmit'}).forEach(function(t){ScriptApp.deleteTrigger(t)});",
+" ScriptApp.newTrigger('onFormSubmit').forSpreadsheet(ss).onFormSubmit().create();",
+" const formUrl=form.getPublishedUrl(),adminUrl=ss.getUrl();",
+" props.setProperty('FORM_URL',formUrl);props.setProperty('ADMIN_URL',adminUrl);",
+" const links=ss.getSheetByName('الروابط')||ss.insertSheet('الروابط');",
+" links.clear();links.getRange(1,1,4,2).setValues([['الرابط','العنوان'],['رابط تعبئة الاستبيان',formUrl],['رابط تعديل النموذج',form.getEditUrl()],['رابط الإدارة والردود',adminUrl]]);",
+" MailApp.sendEmail(CFG.clientEmail,'روابط نظام الاستبيان — '+CFG.title,",
+"  'تم تفعيل نظام الاستبيان داخل حسابك.\\n\\nرابط تعبئة الاستبيان:\\n'+formUrl+'\\n\\nرابط الإدارة والردود:\\n'+adminUrl);",
+" return{formUrl:formUrl,adminUrl:adminUrl};}",
+"function onFormSubmit(e){",
+" const vals=e.values||[];",
+" const heads=e.range.getSheet().getRange(1,1,1,vals.length).getValues()[0];",
+" const lines=heads.map(function(h,i){return h+': '+(vals[i]||'')}).join('\\n');",
+" const rows=heads.map(function(h,i){return '<tr><th style=\"border:1px solid #ccc;padding:8px;text-align:right\">'+h+'</th><td style=\"border:1px solid #ccc;padding:8px\">'+(vals[i]||'')+'</td></tr>'}).join('');",
+" const html='<div dir=rtl style=\"font-family:Arial\"><h2 style=\"color:'+(CFG.color||'#0b7a75')+'\">'+CFG.orgName+' — '+CFG.title+'</h2><table style=\"border-collapse:collapse\">'+rows+'</table></div>';",
+" const pdf=Utilities.newBlob(html,'text/html','report.html').getAs('application/pdf').setName('تقرير-رد-جديد.pdf');",
+" MailApp.sendEmail({to:CFG.clientEmail,subject:'رد جديد — '+CFG.title,body:lines,attachments:[pdf]});}",
+"function sendExcelSummary(){",
+" const ss=SpreadsheetApp.openById(EMBEDDED.spreadsheetId);",
+" const url='https://docs.google.com/spreadsheets/d/'+ss.getId()+'/export?format=xlsx';",
+" const blob=UrlFetchApp.fetch(url,{headers:{Authorization:'Bearer '+ScriptApp.getOAuthToken()}}).getBlob().setName('ردود-الاستبيان.xlsx');",
+" MailApp.sendEmail({to:CFG.clientEmail,subject:'ملخص ردود الاستبيان Excel — '+CFG.title,body:'مرفق ملف Excel بكل الردود.',attachments:[blob]});}"
+ ].join("\n");
+}
+
+function manifestSource(){
+ return JSON.stringify({
+  timeZone:"Asia/Aden",dependencies:{},exceptionLogging:"STACKDRIVER",runtimeVersion:"V8",
+  webapp:{access:"ANYONE_ANONYMOUS",executeAs:"USER_DEPLOYING"},
+  oauthScopes:[
+   "https://www.googleapis.com/auth/spreadsheets",
+   "https://www.googleapis.com/auth/forms",
+   "https://www.googleapis.com/auth/script.send_mail",
+   "https://www.googleapis.com/auth/script.external_request",
+   "https://www.googleapis.com/auth/userinfo.email"
+  ]},null,2);
+}
+
+async function runInstall(){
+ const btn=document.getElementById("startBtn");
+ const doneKey="surveyInstalled:"+(location.hash||"");
+ const prev=localStorage.getItem(doneKey);
+ if(prev){
+  log("هذا الاستبيان ثُبّت سابقا من هذا المتصفح. لن أنشئ نسخة مكررة.");
+  document.getElementById("activation").innerHTML=
+   '<p class="ok">النظام مثبت مسبقا. رابط ملف الردود:</p>'+
+   '<p><a href="https://docs.google.com/spreadsheets/d/'+prev+'" target="_blank" rel="noopener">فتح ملف الردود</a></p>';
+  return;
+ }
+ btn.disabled=true;
+ log("تم ربط حساب Google. جارٍ إنشاء ملف الردود في حسابك…");
+ const sheet=await api("https://sheets.googleapis.com/v4/spreadsheets","POST",{
+  properties:{title:"ردود استبيان — "+CFG.orgName+" — "+CFG.title},
+  sheets:[{properties:{title:"الإعدادات"}},{properties:{title:"الأسئلة"}},{properties:{title:"الروابط"}}]
+ });
+ const spreadsheetId=sheet.spreadsheetId;
+ localStorage.setItem(doneKey,spreadsheetId);
+ log("تم إنشاء ملف الردود: "+spreadsheetId);
+ const qRows=[["السؤال","النوع","الخيارات"]].concat(CFG.questions.map(q=>[q.text,q.type,q.options||""]));
+ await api("https://sheets.googleapis.com/v4/spreadsheets/"+spreadsheetId+
+  "/values/"+encodeURIComponent("الأسئلة!A1")+"?valueInputOption=RAW","PUT",
+  {range:"الأسئلة!A1",values:qRows});
+ await api("https://sheets.googleapis.com/v4/spreadsheets/"+spreadsheetId+
+  "/values/"+encodeURIComponent("الإعدادات!A1")+"?valueInputOption=RAW","PUT",
+  {range:"الإعدادات!A1",values:[["الإعداد","القيمة"],["اسم الجهة",CFG.orgName],
+   ["نوع الجهة",CFG.orgType],["عنوان الاستبيان",CFG.title],
+   ["بريد التقارير",CFG.clientEmail],["لون الهوية",CFG.color]]});
+ log("جارٍ إنشاء مشروع Apps Script داخل حسابك…");
+ const project=await api("https://script.googleapis.com/v1/projects","POST",{
+  title:"نظام استبيان — "+CFG.orgName,parentId:spreadsheetId});
+ const scriptId=project.scriptId;
+ log("تم إنشاء المشروع. جارٍ رفع الكود…");
+ await api("https://script.googleapis.com/v1/projects/"+scriptId+"/content","PUT",{files:[
+  {name:"Code",type:"SERVER_JS",source:codeGsSource(CFG,spreadsheetId)},
+  {name:"appsscript",type:"JSON",source:manifestSource()}
+ ]});
+ log("جارٍ إنشاء نسخة ونشر تطبيق الويب…");
+ const version=await api("https://script.googleapis.com/v1/projects/"+scriptId+"/versions","POST",
+  {description:"Survey installer v1"});
+ const deployment=await api("https://script.googleapis.com/v1/projects/"+scriptId+"/deployments","POST",
+  {versionNumber:version.versionNumber,manifestFileName:"appsscript",description:"Survey system"});
+ let webUrl=null;
+ (deployment.entryPoints||[]).forEach(ep=>{
+  if(ep.entryPointType==="WEB_APP"&&ep.webApp)webUrl=ep.webApp.url;});
+ if(!webUrl)throw new Error("تم النشر لكن لم يرجع رابط تطبيق الويب");
+ log("اكتمل الإنشاء. اضغط زر التفعيل ووافق مرة أخيرة.");
+ document.getElementById("activation").innerHTML=
+  '<p class="ok">بقيت خطوة واحدة: اضغط الزر التالي ووافق على الصلاحيات، وسيُنشأ النموذج وتصلك الروابط بالبريد.</p>'+
+  '<a class="btn" href="'+webUrl+'" target="_blank" rel="noopener">تفعيل النظام الآن</a>'+
+  '<p class="small">رابط الإدارة (ملف الردود): <a href="https://docs.google.com/spreadsheets/d/'+
+  spreadsheetId+'" target="_blank" rel="noopener">فتح ملف الردود</a></p>';
+ btn.disabled=false;
+}
+loadConfig();
+</script></body></html>
